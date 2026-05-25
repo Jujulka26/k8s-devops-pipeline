@@ -1,0 +1,54 @@
+name: E2E
+
+on:
+  workflow_run:
+    workflows: [ "CD" ]
+    types: [ completed ]
+    branches: [ "main" ]
+
+jobs:
+  cypress-e2e:
+    runs-on: ubuntu-latest
+    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # --- 7. Get frontend IP ---
+      - name: Authenticate to GCP
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Install gke-gcloud-auth-plugin
+        run: gcloud components install gke-gcloud-auth-plugin --quiet
+
+      - name: Connect to GKE cluster
+        run: gcloud container clusters get-credentials k8s-devops-cluster --region asia-southeast1 --project k8s-devops-pipeline
+
+      - name: Get frontend IP
+        id: get-ip
+        run: |
+          IP=$(kubectl get service frontend -o jsonpath='{.status.loadBalancer.ingress[0].ip}')
+          echo "FRONTEND_URL=http://${IP}" >> $GITHUB_OUTPUT
+
+      # --- 8. Run Cypress E2E Tests ---
+      - name: Run Cypress E2E - register first
+        uses: cypress-io/github-action@v6
+        with:
+          working-directory: frontend
+          install-command: npm install
+          spec: cypress/e2e/register.cy.ts
+          config: baseUrl=${{ steps.get-ip.outputs.FRONTEND_URL }}
+
+      - name: Run Cypress E2E - login after register
+        uses: cypress-io/github-action@v6
+        with:
+          working-directory: frontend
+          install-command: npm install
+          spec: cypress/e2e/login.cy.ts
+          config: baseUrl=${{ steps.get-ip.outputs.FRONTEND_URL }}
