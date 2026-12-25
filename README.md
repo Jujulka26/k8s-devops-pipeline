@@ -1,80 +1,92 @@
+<div align="center">
+
 # K8s DevOps Pipeline
 
-A full end-to-end DevOps pipeline built with open source tools, deploying a full-stack web application to Google Kubernetes Engine (GKE) with automated CI/CD, security scanning, and real-time monitoring.
+**From a push to a monitored app on Google Kubernetes Engine: tested, scanned, built and deployed with GitHub Actions**
 
-## Screenshot
+<p>
+  <a href="https://github.com/Jujulka26/k8s-devops-pipeline/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Jujulka26/k8s-devops-pipeline/ci.yml?branch=main&style=flat-square&label=CI"></a>
+  <a href="https://github.com/Jujulka26/k8s-devops-pipeline/actions/workflows/cd.yml"><img alt="CD" src="https://img.shields.io/github/actions/workflow/status/Jujulka26/k8s-devops-pipeline/cd.yml?branch=main&style=flat-square&label=CD"></a>
+  <a href="https://github.com/Jujulka26/k8s-devops-pipeline/actions/workflows/e2e.yml"><img alt="E2E" src="https://img.shields.io/github/actions/workflow/status/Jujulka26/k8s-devops-pipeline/e2e.yml?branch=main&style=flat-square&label=E2E"></a>
+  <br>
+  <img alt="Spring Boot 4" src="https://img.shields.io/badge/Spring%20Boot%204-6DB33F?style=flat-square&logo=springboot&logoColor=white">
+  <img alt="Angular 22" src="https://img.shields.io/badge/Angular%2022-DD0031?style=flat-square&logo=angular&logoColor=white">
+  <img alt="PostgreSQL 16" src="https://img.shields.io/badge/PostgreSQL%2016-4169E1?style=flat-square&logo=postgresql&logoColor=white">
+  <img alt="Docker" src="https://img.shields.io/badge/Docker-2496ED?style=flat-square&logo=docker&logoColor=white">
+  <img alt="Kubernetes" src="https://img.shields.io/badge/Kubernetes-326CE5?style=flat-square&logo=kubernetes&logoColor=white">
+  <img alt="Terraform" src="https://img.shields.io/badge/Terraform-844FBA?style=flat-square&logo=terraform&logoColor=white">
+  <img alt="Google Cloud" src="https://img.shields.io/badge/Google%20Cloud-4285F4?style=flat-square&logo=googlecloud&logoColor=white">
+  <img alt="Prometheus" src="https://img.shields.io/badge/Prometheus-E6522C?style=flat-square&logo=prometheus&logoColor=white">
+  <img alt="Grafana" src="https://img.shields.io/badge/Grafana-F46800?style=flat-square&logo=grafana&logoColor=white">
+</p>
 
-<img width="1127" height="622" alt="Screenshot 2026-05-10 081649" src="https://github.com/user-attachments/assets/5a1dcee5-62df-485d-8bc2-cf3129b90bfc" />
+<p>
+  <a href="#pipeline">Pipeline</a> ·
+  <a href="#architecture">Architecture</a> ·
+  <a href="#getting-started">Getting started</a> ·
+  <a href="#commands">Commands</a> ·
+  <a href="#cleanup-stop-gcp-billing">Cleanup</a>
+</p>
 
-## Tech Stack
+</div>
 
-| Layer | Tool |
+
+A full-stack login app is the passenger, the pipeline is the project. Every change is tested, checked for known security problems and built into images. A deployment creates its own cluster with Terraform, rolls out the exact images that CI built, adds monitoring, and is then tested in a real browser.
+
+## Pipeline
+
+```mermaid
+flowchart TB
+    push(["Push to main"]) --> CI
+    pr(["Pull request"]) -. "tests, npm audit and image build only" .-> CI
+    subgraph CI ["CI"]
+        direction LR
+        unit["Unit tests<br/>JUnit, Mockito, Vitest"] --> scan["Security scan<br/>npm audit, Snyk"] --> build["Build images<br/>Docker"] --> ghcr[("GHCR<br/>tagged with the commit")]
+    end
+    subgraph CD ["CD, started by hand"]
+        direction LR
+        tf["Create cluster<br/>Terraform"] --> deploy["Roll out images<br/>kubectl"] --> mon["Monitoring<br/>Helm"]
+    end
+    subgraph E2E ["E2E, after CD passes"]
+        cy["Browser tests<br/>Cypress"]
+    end
+    CI --> CD --> E2E
+```
+
+**Decisions worth knowing**
+
+- **Exact images:** CD deploys the images tagged with the commit, never just `latest`, and stops before creating anything if CI has not built them.
+- **Deploying is a choice:** a cluster costs money, so CD starts by hand. CI runs on every push to `main` and every pull request.
+- **Secrets stay out of the repo:** the database password and JWT secret are made at the first deployment and kept in the cluster.
+- **Database changes are versioned:** Flyway scripts run when the backend starts.
+- **Health checks:** Kubernetes sends traffic to a pod only when it is ready, and restarts the backend when it stops answering.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    user(["Browser"]) --> lb["Load balancer"]
+    subgraph GKE ["GKE cluster"]
+        lb --> fe["Frontend<br/>Angular, nginx"]
+        fe -- "/api" --> be["Backend<br/>Spring Boot, JWT"]
+        be --> db[("PostgreSQL 16<br/>5 GB disk")]
+        prom["Prometheus"] --> graf["Grafana"]
+    end
+```
+
+| Layer | Tools |
 |---|---|
-| Frontend | Angular + Vitest + Cypress |
-| Backend | Spring Boot + JUnit + Mockito |
+| Frontend | Angular, Vitest, Cypress |
+| Backend | Spring Boot, JUnit, Mockito, Flyway |
 | Database | PostgreSQL 16 |
-| Containerization | Docker + Docker Compose |
-| Container Registry | GitHub Container Registry (GHCR) |
-| Security Scanning | Snyk |
-| Infrastructure | Terraform + GKE |
-| Orchestration | Kubernetes (kubectl) |
-| Monitoring | Prometheus + Grafana (Helm) |
-| CI/CD | GitHub Actions |
+| Containers | Docker, Docker Compose, GitHub Container Registry |
+| Security | Snyk, npm audit |
+| Infrastructure | Terraform, Google Kubernetes Engine, kubectl |
+| Monitoring | Prometheus and Grafana, installed with Helm |
 
-## Pipeline Architecture
+## Getting started
 
-```
-Push to main (pull requests run only the tests and an image build)
-│
-├── CI (ci.yml)
-│   ├── JUnit & Mockito       — Spring Boot unit tests
-│   ├── Vitest                — Angular unit tests
-│   ├── Snyk                  — security vulnerability scan
-│   └── Docker                — build & push images to GHCR, tagged with the commit
-│
-├── CD (cd.yml)               — started by hand from the Actions tab
-│   ├── Terraform             — provision GKE cluster
-│   ├── kubectl               — deploy the exact images CI built
-│   └── Helm                  — deploy Prometheus + Grafana
-│
-└── E2E (e2e.yml)             — runs after CD passes
-    └── Cypress               — end-to-end browser tests
-```
-
-## Project Structure
-
-```
-k8s-devops-pipeline/
-├── backend/                  — Spring Boot REST API
-├── frontend/                 — Angular SPA
-├── k8s/                      — Kubernetes manifests
-│   ├── backend-deployment.yaml
-│   ├── frontend-deployment.yaml
-│   └── db-deployment.yaml
-├── terraform/                — GKE infrastructure
-│   ├── main.tf
-│   ├── variables.tf
-│   └── outputs.tf
-├── monitoring/               — Helm values for Prometheus + Grafana
-│   └── values.yaml
-└── .github/workflows/
-    ├── ci.yml
-    ├── cd.yml
-    └── e2e.yml
-```
-
----
-
-## Local Development
-
-### Prerequisites
-- Docker Desktop (with Kubernetes enabled for local cluster)
-- Node.js 24.15+
-- Java 21
-- gcloud CLI
-- kubectl
-- Helm
-- Terraform
+You need Docker. To run without Docker: Java 21, Node.js 24.15 or newer and PostgreSQL. To deploy: the gcloud CLI, kubectl, Helm and Terraform.
 
 ### Run with Docker Compose
 
@@ -106,18 +118,22 @@ npm start                                               # http://localhost:4200
 
 Database changes are Flyway scripts in `backend/src/main/resources/db/migration` and run when the backend starts.
 
----
+## Commands
 
-## Step-by-Step Commands
+The pipeline runs these by itself. Open a section to run a step by hand.
 
-### 1. Backend Testing (JUnit & Mockito)
+<details>
+<summary><b>Backend tests (JUnit and Mockito)</b></summary>
 
 ```bash
 cd backend
 ./mvnw test                                             # needs PostgreSQL, for example: docker compose up -d db
 ```
 
-### 2. Frontend Testing (Vitest)
+</details>
+
+<details>
+<summary><b>Frontend tests (Vitest)</b></summary>
 
 ```bash
 cd frontend
@@ -125,7 +141,10 @@ npm ci
 npm test -- --watch=false
 ```
 
-### 3. E2E Testing (Cypress)
+</details>
+
+<details>
+<summary><b>End-to-end tests (Cypress)</b></summary>
 
 Start the backend and frontend first.
 
@@ -137,7 +156,10 @@ npx cypress run --spec cypress/e2e/register.cy.ts
 npx cypress run --spec cypress/e2e/login.cy.ts
 ```
 
-### 4. Security Scanning (Snyk)
+</details>
+
+<details>
+<summary><b>Security scan (Snyk)</b></summary>
 
 Authenticate:
 ```bash
@@ -160,7 +182,10 @@ snyk monitor --file=frontend/package.json
 snyk monitor --file=backend/pom.xml
 ```
 
-### 5. Docker
+</details>
+
+<details>
+<summary><b>Docker images</b></summary>
 
 Build images:
 ```bash
@@ -175,7 +200,10 @@ docker push ghcr.io/<your-username>/k8s-devops-pipeline-backend:latest
 docker push ghcr.io/<your-username>/k8s-devops-pipeline-frontend:latest
 ```
 
-### 6. Terraform (GKE Infrastructure)
+</details>
+
+<details>
+<summary><b>Create the GKE cluster (Terraform)</b></summary>
 
 ```bash
 cd terraform
@@ -184,7 +212,10 @@ terraform plan
 terraform apply -auto-approve
 ```
 
-### 7. Kubernetes (kubectl)
+</details>
+
+<details>
+<summary><b>Deploy and inspect (kubectl)</b></summary>
 
 Authenticate to GKE:
 ```bash
@@ -230,7 +261,10 @@ kubectl rollout status deployment/frontend
 kubectl rollout status deployment/db
 ```
 
-### 8. Monitoring (Prometheus + Grafana via Helm)
+</details>
+
+<details>
+<summary><b>Monitoring (Helm)</b></summary>
 
 Add Helm repo:
 ```bash
@@ -258,11 +292,14 @@ Check monitoring pods:
 kubectl get pods -n monitoring
 ```
 
----
+</details>
 
-## GitHub Actions Secrets Required
+## Pipeline secrets
 
-> **Cost:** running the CD workflow (Actions > CD > Run workflow) creates or updates a GKE cluster, which Google Cloud bills for. Pushing to `main` only tests and builds the images. See [Cleanup](#cleanup-stop-gcp-billing).
+Saved in the repository under **Settings > Secrets and variables > Actions**.
+
+> [!WARNING]
+> **This costs money.** Running the CD workflow (Actions > CD > Run workflow) creates or updates a GKE cluster, which Google Cloud bills for. Pushing to `main` only tests and builds the images. See [Cleanup](#cleanup-stop-gcp-billing).
 
 | Secret | Description |
 |---|---|
@@ -270,8 +307,6 @@ kubectl get pods -n monitoring
 | `GHCR_PAT` | GitHub personal access token for GHCR |
 | `SNYK_TOKEN` | Snyk API token |
 | `GRAFANA_ADMIN_PASSWORD` | Grafana admin password |
-
----
 
 ## Cleanup (Stop GCP Billing)
 
@@ -291,5 +326,16 @@ terraform destroy -auto-approve
 ```bash
 gcloud container clusters list --project k8s-devops-pipeline
 ```
-Should return empty. If empty — you are not being charged anymore.
+The list should be empty. Then nothing is running and Google Cloud stops charging for the cluster.
 
+## Project structure
+
+```
+backend/             Spring Boot REST API
+frontend/            Angular app and Cypress tests
+k8s/                 Kubernetes manifests
+terraform/           GKE cluster
+monitoring/          Helm values for Prometheus and Grafana
+.github/workflows/   ci.yml, cd.yml and e2e.yml
+docker-compose.yml   The whole app on your computer
+```
