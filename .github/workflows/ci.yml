@@ -60,22 +60,42 @@ jobs:
           npm ci
           npm test -- --watch=false
 
+      # Needs no account, so it always runs
+      - name: Check frontend packages (npm audit)
+        run: npm audit --prefix frontend --audit-level=critical
+
       # Pull requests stop after the tests and a build. Only main scans and pushes images.
       # --- 3. Security Check (Snyk CLI) ---
+      # Exit code 1 means Snyk found a problem. 2 means it could not scan at all, for
+      # example when the token has expired: that is a warning, not a failed build.
       - name: Install Snyk CLI
         if: github.event_name == 'push'
         uses: snyk/actions/setup@master
 
       - name: Snyk Frontend Scan
         if: github.event_name == 'push'
-        run: snyk test --file=frontend/package.json --severity-threshold=critical
+        run: |
+          code=0
+          snyk test --file=frontend/package.json --severity-threshold=critical || code=$?
+          if [ "$code" -eq 2 ]; then
+            echo "::warning title=Snyk could not scan the frontend::Check that the SNYK_TOKEN secret is still valid."
+          else
+            exit "$code"
+          fi
         env:
           SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
 
       - name: Snyk Backend Scan
         if: github.event_name == 'push'
         continue-on-error: true
-        run: snyk test --file=backend/pom.xml --severity-threshold=critical
+        run: |
+          code=0
+          snyk test --file=backend/pom.xml --severity-threshold=critical || code=$?
+          if [ "$code" -eq 2 ]; then
+            echo "::warning title=Snyk could not scan the backend::Check that the SNYK_TOKEN secret is still valid."
+          else
+            exit "$code"
+          fi
         env:
           SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
 
