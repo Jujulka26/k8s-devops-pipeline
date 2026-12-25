@@ -7,11 +7,10 @@ on:
     branches: [ "main" ]
 
 jobs:
-  build-and-test:
+  test:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      packages: write
 
     services:
       postgres:
@@ -64,7 +63,7 @@ jobs:
       - name: Check frontend packages (npm audit)
         run: npm audit --prefix frontend --audit-level=critical
 
-      # Pull requests stop after the tests and a build. Only main scans and pushes images.
+      # Pull requests run every test. Only main runs Snyk and pushes images.
       # --- 3. Security Check (Snyk CLI) ---
       # Exit code 1 means Snyk found a problem. 2 means it could not scan at all, for
       # example when the token has expired: that is a warning, not a failed build.
@@ -99,7 +98,47 @@ jobs:
         env:
           SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
 
-      # --- 4. Build & Push Docker Images ---
+  # The images are pushed only after the browser tests pass, and CD deploys only pushed images.
+  # So a release that fails in the browser cannot be deployed.
+  browser-test-and-push:
+    runs-on: ubuntu-latest
+    needs: test
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      # --- 4. Build Docker Images ---
+      - name: Build Docker Images
+        run: docker compose build
+
+      # --- 5. Browser Tests on a temporary copy of the app ---
+      - name: Start the app from the new images
+        run: |
+          docker compose up -d --no-build
+          curl --silent --show-error --fail --output /dev/null --retry 60 --retry-delay 2 --retry-all-errors http://localhost:8080/actuator/health/readiness
+          curl --silent --show-error --fail --output /dev/null --retry 10 --retry-delay 2 --retry-all-errors http://localhost
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Run Cypress
+        uses: cypress-io/github-action@v7
+        with:
+          working-directory: frontend
+          install-command: npm ci
+          config: baseUrl=http://localhost
+
+      - name: Show the app logs
+        if: failure()
+        run: docker compose logs
+
+      # --- 6. Push the images that were just tested ---
       - name: Log in to GitHub Container Registry
         if: github.event_name == 'push'
         uses: docker/login-action@v4
@@ -107,9 +146,6 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Build Docker Images
-        run: docker compose build
 
       - name: Push Docker Images
         if: github.event_name == 'push'

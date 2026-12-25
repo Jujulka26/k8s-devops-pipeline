@@ -97,6 +97,20 @@ jobs:
           kubectl rollout status deployment/backend --timeout=300s
           kubectl rollout status deployment/frontend --timeout=180s
 
+      # The browser tests already passed in CI on these same images. This only checks that the public address answers.
+      - name: Check the live site opens
+        run: |
+          for i in $(seq 1 30); do
+            IP=$(kubectl get service frontend -o jsonpath='{.status.loadBalancer.ingress[0].ip}')
+            if [ -n "$IP" ] && curl --silent --fail --max-time 5 --output /dev/null "http://${IP}"; then
+              echo "The site answers at http://${IP}"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::The site did not answer within 5 minutes."
+          exit 1
+
   deploy-monitoring:
     runs-on: ubuntu-latest
     needs: deploy-app

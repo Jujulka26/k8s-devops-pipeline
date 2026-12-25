@@ -7,7 +7,6 @@
 <p>
   <a href="https://github.com/Jujulka26/k8s-devops-pipeline/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Jujulka26/k8s-devops-pipeline/ci.yml?branch=main&style=flat-square&label=CI"></a>
   <a href="https://github.com/Jujulka26/k8s-devops-pipeline/actions/workflows/cd.yml"><img alt="CD" src="https://img.shields.io/github/actions/workflow/status/Jujulka26/k8s-devops-pipeline/cd.yml?branch=main&style=flat-square&label=CD"></a>
-  <a href="https://github.com/Jujulka26/k8s-devops-pipeline/actions/workflows/e2e.yml"><img alt="E2E" src="https://img.shields.io/github/actions/workflow/status/Jujulka26/k8s-devops-pipeline/e2e.yml?branch=main&style=flat-square&label=E2E"></a>
   <br>
   <img alt="Spring Boot 4" src="https://img.shields.io/badge/Spring%20Boot%204-6DB33F?style=flat-square&logo=springboot&logoColor=white">
   <img alt="Angular 22" src="https://img.shields.io/badge/Angular%2022-DD0031?style=flat-square&logo=angular&logoColor=white">
@@ -31,30 +30,28 @@
 </div>
 
 
-A full-stack login app is the passenger, the pipeline is the project. Every change is tested, checked for known security problems and built into images. A deployment creates its own cluster with Terraform, rolls out the exact images that CI built, adds monitoring, and is then tested in a real browser.
+A full-stack login app is the passenger, the pipeline is the project. Every change is tested, checked for known security problems, built into images and tried in a real browser. A deployment creates its own cluster with Terraform, rolls out the exact images that passed, and adds monitoring.
 
 ## Pipeline
 
 ```mermaid
 flowchart TB
     push(["Push to main"]) --> CI
-    pr(["Pull request"]) -. "tests, npm audit and image build only" .-> CI
+    pr(["Pull request"]) -. "same tests, no Snyk, nothing published" .-> CI
     subgraph CI ["CI"]
         direction LR
-        unit["Unit tests<br/>JUnit, Mockito, Vitest"] --> scan["Security scan<br/>npm audit, Snyk"] --> build["Build images<br/>Docker"] --> ghcr[("GHCR<br/>tagged with the commit")]
+        unit["Unit tests<br/>JUnit, Mockito, Vitest"] --> scan["Security scan<br/>npm audit, Snyk"] --> build["Build images<br/>Docker"] --> cy["Browser tests<br/>Cypress"] --> ghcr[("GHCR<br/>tagged with the commit")]
     end
     subgraph CD ["CD, started by hand"]
         direction LR
         tf["Create cluster<br/>Terraform"] --> deploy["Roll out images<br/>kubectl"] --> mon["Monitoring<br/>Helm"]
     end
-    subgraph E2E ["E2E, after CD passes"]
-        cy["Browser tests<br/>Cypress"]
-    end
-    CI --> CD --> E2E
+    CI --> CD
 ```
 
 **Decisions worth knowing**
 
+- **Browser tests come before release:** CI starts a temporary copy of the app from the new images and runs Cypress on it. The images are published only if that passes, so a version that fails in the browser cannot be deployed.
 - **Exact images:** CD deploys the images tagged with the commit, never just `latest`, and stops before creating anything if CI has not built them.
 - **Deploying is a choice:** a cluster costs money, so CD starts by hand. CI runs on every push to `main` and every pull request.
 - **Secrets stay out of the repo:** the database password and JWT secret are made at the first deployment and kept in the cluster.
@@ -146,7 +143,13 @@ npm test -- --watch=false
 <details>
 <summary><b>End-to-end tests (Cypress)</b></summary>
 
-Start the backend and frontend first.
+Start the app with Docker Compose first, then use its address:
+
+```bash
+npx cypress run --config baseUrl=http://localhost       # from the frontend folder
+```
+
+Or start the backend and frontend without Docker:
 
 ```bash
 cd frontend
@@ -336,6 +339,6 @@ frontend/            Angular app and Cypress tests
 k8s/                 Kubernetes manifests
 terraform/           GKE cluster
 monitoring/          Helm values for Prometheus and Grafana
-.github/workflows/   ci.yml, cd.yml and e2e.yml
+.github/workflows/   ci.yml and cd.yml
 docker-compose.yml   The whole app on your computer
 ```
