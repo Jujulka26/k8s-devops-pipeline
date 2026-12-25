@@ -22,6 +22,7 @@ public class RefreshTokenService {
     }
 
     public RefreshToken createRefreshToken(Long userId) {
+        refreshTokenRepository.deleteByUserIdAndExpiryDateBefore(userId, Instant.now());
         var token = new RefreshToken();
         token.setUser(userRepository.findById(userId).get());
         token.setExpiryDate(Instant.now().plusMillis(refreshTokenDurationMs));

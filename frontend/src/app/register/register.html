@@ -1,11 +1,11 @@
 <div class="page">
   <div class="card">
     <h2>Register</h2>
-    @if (error) {
-      <p class="error">{{ error }}</p>
+    @if (error()) {
+      <p class="error" role="alert">{{ error() }}</p>
     }
-    @if (success) {
-      <p class="success">{{ success }}</p>
+    @if (success()) {
+      <p class="success" role="status">{{ success() }}</p>
     }
     <form (ngSubmit)="onRegister()">
       <div class="field">
@@ -20,8 +20,8 @@
         <label for="password">Password</label>
         <input id="password" type="password" [(ngModel)]="password" name="password" placeholder="Enter your password" required />
       </div>
-      <button type="submit" class="btn-primary" [disabled]="loading">
-        {{ loading ? 'Registering...' : 'Register' }}
+      <button type="submit" class="btn-primary" [disabled]="loading()">
+        {{ loading() ? 'Registering...' : 'Register' }}
       </button>
     </form>
     <p class="link-text">Already have an account? <a routerLink="/login">Login</a></p>

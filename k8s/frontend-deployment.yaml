@@ -17,6 +17,11 @@ spec:
           image: ghcr.io/jujulka26/k8s-devops-pipeline-frontend:latest
           ports:
             - containerPort: 80
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 80
+            periodSeconds: 5
       imagePullSecrets:
         - name: ghcr-secret
 ---

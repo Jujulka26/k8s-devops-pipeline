@@ -1,18 +1,23 @@
 package com.example.backend.controller;
 
+import com.example.backend.dto.LoginRequest;
+import com.example.backend.dto.SignupRequest;
 import com.example.backend.model.User;
+import com.example.backend.repository.RefreshTokenRepository;
 import com.example.backend.repository.UserRepository;
 import com.example.backend.security.JwtUtil;
+import com.example.backend.service.RefreshTokenService;
+import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.*;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.*;
+import java.util.Locale;
 import java.util.Map;
-import com.example.backend.repository.RefreshTokenRepository;
-import com.example.backend.service.RefreshTokenService;
 
 @RestController
 @RequestMapping("/api/auth")
@@ -25,19 +30,25 @@ public class AuthController {
     @Autowired RefreshTokenService refreshTokenService;
 
     @PostMapping("/signup")
-    public ResponseEntity<?> registerUser(@RequestBody User user) {
-        if (userRepository.existsByEmail(user.getEmail())) {
+    public ResponseEntity<?> registerUser(@Valid @RequestBody SignupRequest request) {
+        String email = normalizeEmail(request.email());
+        if (userRepository.existsByEmail(email)) {
             return ResponseEntity.badRequest().body("Error: Email is already taken!");
         }
-        User newUser = new User(null, user.getName(), user.getEmail(), encoder.encode(user.getPassword()));
-        userRepository.save(newUser);
+        User newUser = new User(null, request.name().trim(), email, encoder.encode(request.password()));
+        try {
+            userRepository.save(newUser);
+        } catch (DataIntegrityViolationException e) {
+            // Two sign-ups with the same email at the same moment
+            return ResponseEntity.badRequest().body("Error: Email is already taken!");
+        }
         return ResponseEntity.ok("User registered successfully!");
     }
 
     @PostMapping("/signin")
-    public ResponseEntity<?> authenticateUser(@RequestBody User user) {
+    public ResponseEntity<?> authenticateUser(@Valid @RequestBody LoginRequest request) {
         Authentication authentication = authenticationManager.authenticate(
-                new UsernamePasswordAuthenticationToken(user.getEmail(), user.getPassword()));
+                new UsernamePasswordAuthenticationToken(normalizeEmail(request.email()), request.password()));
         UserDetails userDetails = (UserDetails) authentication.getPrincipal();
         String jwt = jwtUtils.generateToken(userDetails.getUsername());
         User dbUser = userRepository.findByEmail(userDetails.getUsername());
@@ -72,5 +83,9 @@ public class AuthController {
                     return ResponseEntity.ok("Logged out successfully.");
                 })
                 .orElse(ResponseEntity.badRequest().body("Invalid refresh token."));
+    }
+
+    private static String normalizeEmail(String email) {
+        return email.trim().toLowerCase(Locale.ROOT);
     }
 }

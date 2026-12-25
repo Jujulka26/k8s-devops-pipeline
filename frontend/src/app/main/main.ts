@@ -6,12 +6,15 @@ import { AuthService } from '../services/auth.service';
   selector: 'app-main',
   imports: [],
   templateUrl: './main.html',
-  styleUrl: './main.css'
+  styleUrl: './main.css',
 })
 export class Main {
   displayName: string;
 
-  constructor(private auth: AuthService, private router: Router) {
+  constructor(
+    private auth: AuthService,
+    private router: Router,
+  ) {
     this.displayName = auth.getDisplayName();
   }
 
@@ -21,7 +24,7 @@ export class Main {
       error: () => {
         this.auth.clearTokens();
         this.router.navigate(['/login']);
-      }
+      },
     });
   }
 }

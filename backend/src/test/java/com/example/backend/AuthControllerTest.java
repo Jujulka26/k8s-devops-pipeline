@@ -9,6 +9,8 @@ import com.example.backend.service.RefreshTokenService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
@@ -19,6 +21,7 @@ import org.springframework.web.context.WebApplicationContext;
 
 import java.util.Map;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -123,5 +126,50 @@ class AuthControllerTest {
                 .andExpect(status().isOk());
 
         userRepository.delete(user);
+    }
+
+    @Test
+    void signin_worksAgainWithoutLoggingOutAndWithDifferentCapitals() throws Exception {
+        User user = new User(null, "Fay", "fay@example.com", passwordEncoder.encode("mypassword"));
+        userRepository.save(user);
+
+        for (String email : new String[] {"fay@example.com", "Fay@Example.com"}) {
+            mockMvc.perform(post("/api/auth/signin")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of("email", email, "password", "mypassword"))))
+                    .andExpect(status().isOk());
+        }
+
+        refreshTokenRepository.findAll().stream()
+                .filter(t -> t.getUser().getEmail().equals("fay@example.com"))
+                .forEach(refreshTokenRepository::delete);
+        userRepository.delete(user);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "'', gil@example.com, password123, Please enter your name.",
+            "Gil, not-an-email, password123, Please enter a valid email.",
+            "Gil, gil@example.com, short, Password must be at least 8 characters."
+    })
+    void signup_explainsInvalidInput(String name, String email, String password, String message) throws Exception {
+        mockMvc.perform(post("/api/auth/signup")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("name", name, "email", email, "password", password))))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string(message));
+
+        assertThat(userRepository.existsByEmail(email)).isFalse();
+    }
+
+    @Test
+    void signup_rejectsPasswordTooLongForBcrypt() throws Exception {
+        Map<String, String> body = Map.of("name", "Hal", "email", "hal@example.com", "password", "a".repeat(73));
+
+        mockMvc.perform(post("/api/auth/signup")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(body)))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string("Password is too long."));
     }
 }

@@ -1,28 +1,38 @@
 name: CD
 
+# Started by hand: Actions > CD > Run workflow. It creates a GKE cluster, which Google Cloud bills for.
 on:
-  workflow_run:
-    workflows: [ "CI" ]
-    types: [ completed ]
-    branches: [ "main" ]
+  workflow_dispatch:
+
+# One deployment at a time
+concurrency:
+  group: cd
 
 jobs:
   provision-infra:
     runs-on: ubuntu-latest
-    if: ${{ github.event.workflow_run.conclusion == 'success' }}
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+
+      # Stop before creating anything billable if CI has not built this commit
+      - name: Check the images exist
+        run: |
+          OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          echo "${{ secrets.GHCR_PAT }}" | docker login ghcr.io -u "${{ github.repository_owner }}" --password-stdin
+          for APP in backend frontend; do
+            docker manifest inspect "ghcr.io/${OWNER}/k8s-devops-pipeline-${APP}:${{ github.sha }}" > /dev/null
+          done
 
       # --- 5. Terraform: Provision GKE Cluster ---
       - name: Authenticate to GCP
-        uses: google-github-actions/auth@v2
+        uses: google-github-actions/auth@v3
         with:
           credentials_json: ${{ secrets.GCP_SA_KEY }}
 
       - name: Set up Terraform
-        uses: hashicorp/setup-terraform@v3
+        uses: hashicorp/setup-terraform@v4
 
       - name: Terraform Init
         working-directory: terraform
@@ -38,16 +48,16 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # --- 6. Deploy to GKE ---
       - name: Authenticate to GCP
-        uses: google-github-actions/auth@v2
+        uses: google-github-actions/auth@v3
         with:
           credentials_json: ${{ secrets.GCP_SA_KEY }}
 
       - name: Set up Cloud SDK
-        uses: google-github-actions/setup-gcloud@v2
+        uses: google-github-actions/setup-gcloud@v3
 
       - name: Install gke-gcloud-auth-plugin
         run: gcloud components install gke-gcloud-auth-plugin --quiet
@@ -63,14 +73,29 @@ jobs:
             --docker-username=${{ github.repository_owner }} \
             --docker-password=${{ secrets.GHCR_PAT }}
 
+      # Random values made once and kept in the cluster, never in the repo.
+      # A database disk from before this step still uses the old password.
+      - name: Create app secrets
+        run: |
+          if ! kubectl get secret app-secrets >/dev/null 2>&1; then
+            DB_PASSWORD=$(openssl rand -hex 24)
+            if kubectl get pvc postgres-pvc >/dev/null 2>&1; then DB_PASSWORD=postgres; fi
+            kubectl create secret generic app-secrets \
+              --from-literal=db-password="$DB_PASSWORD" \
+              --from-literal=jwt-secret="$(openssl rand -hex 32)"
+          fi
+
+      # Deploys the exact images CI built. With only ":latest", Kubernetes sees no change and keeps the old version.
       - name: Deploy to Kubernetes
-        run: kubectl apply -f k8s/
+        run: |
+          sed -i "s|\(k8s-devops-pipeline-[a-z]*\):latest|\1:${{ github.sha }}|" k8s/*.yaml
+          kubectl apply -f k8s/
 
       - name: Wait for rollout
         run: |
-          kubectl rollout status deployment/backend --timeout=120s
-          kubectl rollout status deployment/frontend --timeout=120s
-          kubectl rollout status deployment/db --timeout=120s
+          kubectl rollout status deployment/db --timeout=180s
+          kubectl rollout status deployment/backend --timeout=300s
+          kubectl rollout status deployment/frontend --timeout=180s
 
   deploy-monitoring:
     runs-on: ubuntu-latest
@@ -78,15 +103,15 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Authenticate to GCP
-        uses: google-github-actions/auth@v2
+        uses: google-github-actions/auth@v3
         with:
           credentials_json: ${{ secrets.GCP_SA_KEY }}
 
       - name: Set up Cloud SDK
-        uses: google-github-actions/setup-gcloud@v2
+        uses: google-github-actions/setup-gcloud@v3
 
       - name: Install gke-gcloud-auth-plugin
         run: gcloud components install gke-gcloud-auth-plugin --quiet
@@ -95,7 +120,7 @@ jobs:
         run: gcloud container clusters get-credentials k8s-devops-cluster --region asia-southeast1 --project k8s-devops-pipeline
 
       - name: Set up Helm
-        uses: azure/setup-helm@v4
+        uses: azure/setup-helm@v5
 
       - name: Add Prometheus Helm repo
         run: |
@@ -107,8 +132,6 @@ jobs:
           helm upgrade --install kube-prometheus-stack prometheus-community/kube-prometheus-stack \
             --namespace monitoring \
             --create-namespace \
+            -f monitoring/values.yaml \
             --set grafana.adminPassword=${{ secrets.GRAFANA_ADMIN_PASSWORD }} \
-            --set grafana.service.type=LoadBalancer \
-            --set alertmanager.enabled=false \
-            --set prometheus.prometheusSpec.retention=7d \
             --wait --timeout 5m
