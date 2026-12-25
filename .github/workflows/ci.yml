@@ -3,6 +3,8 @@ name: CI
 on:
   push:
     branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
 
 jobs:
   build-and-test:
@@ -29,11 +31,11 @@ jobs:
     steps:
       # --- 0. Get the Code ---
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # --- 1. Testing Spring Boot ---
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           java-version: '21'
           distribution: 'temurin'
@@ -45,22 +47,33 @@ jobs:
           ./mvnw test
 
       # --- 2. Testing Angular ---
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
       - name: Run Vitest
         run: |
           cd frontend
-          npm install
+          npm ci
           npm test -- --watch=false
 
+      # Pull requests stop after the tests and a build. Only main scans and pushes images.
       # --- 3. Security Check (Snyk CLI) ---
       - name: Install Snyk CLI
+        if: github.event_name == 'push'
         uses: snyk/actions/setup@master
 
       - name: Snyk Frontend Scan
+        if: github.event_name == 'push'
         run: snyk test --file=frontend/package.json --severity-threshold=critical
         env:
           SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
 
       - name: Snyk Backend Scan
+        if: github.event_name == 'push'
         continue-on-error: true
         run: snyk test --file=backend/pom.xml --severity-threshold=critical
         env:
@@ -68,7 +81,8 @@ jobs:
 
       # --- 4. Build & Push Docker Images ---
       - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v3
+        if: github.event_name == 'push'
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -78,9 +92,13 @@ jobs:
         run: docker compose build
 
       - name: Push Docker Images
+        if: github.event_name == 'push'
         run: |
           OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
-          docker tag k8s-devops-pipeline-backend ghcr.io/${OWNER}/k8s-devops-pipeline-backend:latest
-          docker tag k8s-devops-pipeline-frontend ghcr.io/${OWNER}/k8s-devops-pipeline-frontend:latest
-          docker push ghcr.io/${OWNER}/k8s-devops-pipeline-backend:latest
-          docker push ghcr.io/${OWNER}/k8s-devops-pipeline-frontend:latest
+          for APP in backend frontend; do
+            IMAGE=ghcr.io/${OWNER}/k8s-devops-pipeline-${APP}
+            docker tag "k8s-devops-pipeline-${APP}" "${IMAGE}:latest"
+            docker tag "k8s-devops-pipeline-${APP}" "${IMAGE}:${{ github.sha }}"
+            docker push "${IMAGE}:latest"
+            docker push "${IMAGE}:${{ github.sha }}"
+          done

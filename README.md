@@ -2,7 +2,8 @@
 
 A full end-to-end DevOps pipeline built with open source tools, deploying a full-stack web application to Google Kubernetes Engine (GKE) with automated CI/CD, security scanning, and real-time monitoring.
 
-## References
+## Screenshot
+
 <img width="1127" height="622" alt="Screenshot 2026-05-10 081649" src="https://github.com/user-attachments/assets/5a1dcee5-62df-485d-8bc2-cf3129b90bfc" />
 
 ## Tech Stack
@@ -23,17 +24,17 @@ A full end-to-end DevOps pipeline built with open source tools, deploying a full
 ## Pipeline Architecture
 
 ```
-Push to main
+Push to main (pull requests run only the tests and an image build)
 │
 ├── CI (ci.yml)
 │   ├── JUnit & Mockito       — Spring Boot unit tests
 │   ├── Vitest                — Angular unit tests
 │   ├── Snyk                  — security vulnerability scan
-│   └── Docker                — build & push image to GHCR
+│   └── Docker                — build & push images to GHCR, tagged with the commit
 │
-├── CD (cd.yml)               — runs after CI passes
+├── CD (cd.yml)               — started by hand from the Actions tab
 │   ├── Terraform             — provision GKE cluster
-│   ├── kubectl               — deploy app to Kubernetes
+│   ├── kubectl               — deploy the exact images CI built
 │   └── Helm                  — deploy Prometheus + Grafana
 │
 └── E2E (e2e.yml)             — runs after CD passes
@@ -68,7 +69,7 @@ k8s-devops-pipeline/
 
 ### Prerequisites
 - Docker Desktop (with Kubernetes enabled for local cluster)
-- Node.js 20+
+- Node.js 24.15+
 - Java 21
 - gcloud CLI
 - kubectl
@@ -83,9 +84,27 @@ docker compose up --build
 
 | Service | URL |
 |---|---|
-| Frontend | http://localhost:80 |
+| Frontend | http://localhost |
 | Backend | http://localhost:8080 |
+| API documentation | http://localhost:8080/swagger-ui/index.html |
 | PostgreSQL | localhost:5432 |
+
+### Run without Docker
+
+The backend needs a PostgreSQL database named `appdb` and a `JWT_SECRET` of at least 32 characters:
+
+```bash
+cd backend
+JWT_SECRET=$(openssl rand -hex 32) ./mvnw spring-boot:run
+```
+
+```bash
+cd frontend
+npm ci
+npm start                                               # http://localhost:4200
+```
+
+Database changes are Flyway scripts in `backend/src/main/resources/db/migration` and run when the backend starts.
 
 ---
 
@@ -95,19 +114,20 @@ docker compose up --build
 
 ```bash
 cd backend
-chmod +x mvnw
-./mvnw test
+./mvnw test                                             # needs PostgreSQL, for example: docker compose up -d db
 ```
 
 ### 2. Frontend Testing (Vitest)
 
 ```bash
 cd frontend
-npm install
+npm ci
 npm test -- --watch=false
 ```
 
 ### 3. E2E Testing (Cypress)
+
+Start the backend and frontend first.
 
 ```bash
 cd frontend
@@ -172,6 +192,13 @@ gcloud auth login
 gcloud container clusters get-credentials k8s-devops-cluster --region asia-southeast1 --project k8s-devops-pipeline
 ```
 
+Create the secrets once (the pipeline does this by itself):
+```bash
+kubectl create secret generic app-secrets \
+  --from-literal=db-password="$(openssl rand -hex 24)" \
+  --from-literal=jwt-secret="$(openssl rand -hex 32)"
+```
+
 Deploy application:
 ```bash
 kubectl apply -f k8s/
@@ -216,10 +243,8 @@ Install monitoring stack:
 helm upgrade --install kube-prometheus-stack prometheus-community/kube-prometheus-stack \
   --namespace monitoring \
   --create-namespace \
+  -f monitoring/values.yaml \
   --set grafana.adminPassword=<your-password> \
-  --set grafana.service.type=LoadBalancer \
-  --set alertmanager.enabled=false \
-  --set prometheus.prometheusSpec.retention=7d \
   --wait --timeout 5m
 ```
 
@@ -236,6 +261,8 @@ kubectl get pods -n monitoring
 ---
 
 ## GitHub Actions Secrets Required
+
+> **Cost:** running the CD workflow (Actions > CD > Run workflow) creates or updates a GKE cluster, which Google Cloud bills for. Pushing to `main` only tests and builds the images. See [Cleanup](#cleanup-stop-gcp-billing).
 
 | Secret | Description |
 |---|---|

@@ -15,6 +15,9 @@ metadata:
   name: db
 spec:
   replicas: 1
+  # Two database pods must never share one disk
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: db
@@ -34,7 +37,14 @@ spec:
             - name: POSTGRES_USER
               value: postgres
             - name: POSTGRES_PASSWORD
-              value: postgres
+              valueFrom:
+                secretKeyRef:
+                  name: app-secrets
+                  key: db-password
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "postgres", "-d", "appdb"]
+            periodSeconds: 5
           volumeMounts:
             - name: postgres-data
               mountPath: /var/lib/postgresql/data

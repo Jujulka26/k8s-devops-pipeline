@@ -22,8 +22,7 @@ export class AuthService {
 
   register(name: string, email: string, password: string): Observable<string> {
     return this.http
-      .post(`${this.API}/signup`, { name, email, password }, { responseType: 'text' })
-      .pipe(tap(() => localStorage.setItem('displayName', name)));
+      .post(`${this.API}/signup`, { name, email, password }, { responseType: 'text' });
   }
 
   refresh(): Observable<{ token: string }> {

@@ -19,10 +19,17 @@ describe('Register Page', () => {
   })
 
   it('should show error on duplicate email', () => {
+    cy.request({
+      method: 'POST',
+      url: '/api/auth/signup',
+      body: { name: 'Test User', email: 'test@gmail.com', password: 'password123' },
+      failOnStatusCode: false,
+    })
     cy.get('input[type="text"]').type('Test User')
     cy.get('input[type="email"]').type('test@gmail.com')
     cy.get('input[type="password"]').type('password123')
     cy.get('button[type="submit"]').click()
+    cy.contains('Email is already taken').should('be.visible')
     cy.url().should('include', '/register')
   })
 })
